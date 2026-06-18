@@ -4,6 +4,16 @@ exports.schedulePickup = schedulePickup;
 const browser_js_1 = require("../browser.js");
 async function schedulePickup(args) {
     const { address, city, state, zip, pickup_date, num_packages = 1, total_weight_lbs = 5 } = args;
+    // CONFIRM GATE: short-circuit BEFORE launching any browser / network / mutation.
+    if (args.confirm !== true) {
+        return {
+            success: false,
+            pickup_date,
+            address: `${address}, ${city}, ${state} ${zip}`,
+            message: `PREVIEW ONLY \u2014 no pickup was scheduled and no browser was launched. This will schedule a real UPS pickup on ${pickup_date} for ${num_packages} package(s) (~${total_weight_lbs} lbs), which is a billable commitment. To actually schedule, call schedule_pickup again with confirm=true.`,
+            instructions: "Re-run with { confirm: true } to schedule the pickup.",
+        };
+    }
     const browser = await (0, browser_js_1.getBrowser)();
     const page = await (0, browser_js_1.newPage)(browser);
     try {
@@ -44,12 +54,40 @@ async function schedulePickup(args) {
         const zipInput = await page.$('#zip, #postalCode, [name="zip"]');
         if (zipInput)
             await zipInput.fill(zip);
+        // confirm === true: attempt to actually submit the pickup request.
+        const submitBtn = await page.$('button[type="submit"], button:has-text("Schedule Pickup"), button:has-text("Confirm"), button:has-text("Submit")');
+        if (!submitBtn) {
+            return {
+                success: false,
+                pickup_date,
+                address: `${address}, ${city}, ${state} ${zip}`,
+                message: 'Could not find a submit button on the UPS pickup form, so NO pickup was scheduled. Complete scheduling on the official site (ups.com/pickup/schedule).',
+                error: 'Submit control not found',
+            };
+        }
+        await submitBtn.click();
+        await page.waitForTimeout(4000);
+        // VERIFY-OR-FAIL-LOUD: read a REAL confirmation number. Never fabricate one.
+        const confirmation = await page.evaluate(() => {
+            const text = (document.body && document.body.innerText) || '';
+            const m = text.match(/(?:confirmation|pickup|reference)\s*(?:number|no\.?|#|id)?\s*[:#]?\s*([A-Z0-9-]{4,})/i);
+            return m ? m[1] : '';
+        });
+        if (!confirmation) {
+            return {
+                success: false,
+                pickup_date,
+                address: `${address}, ${city}, ${state} ${zip}`,
+                message: 'Submitted the pickup request but no real confirmation number was found on the page. Do NOT assume the pickup is scheduled \u2014 verify on the official UPS site (ups.com) before re-trying.',
+                error: 'No confirmation number returned',
+            };
+        }
         return {
-            success: false,
+            success: true,
+            confirmation_number: confirmation,
             pickup_date,
             address: `${address}, ${city}, ${state} ${zip}`,
-            message: 'Pickup scheduling initiated - authentication may be required',
-            instructions: `To complete pickup scheduling, visit https://www.ups.com/pickup/schedule and sign in with your UPS account credentials.`,
+            message: 'Pickup scheduled. Confirmation number read from the UPS confirmation page.',
         };
     }
     catch (error) {

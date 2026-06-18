@@ -97,10 +97,14 @@ const tools: Tool[] = [
   },
   {
     name: 'schedule_pickup',
-    description: 'Schedule a UPS package pickup at your address.',
+    description: 'Schedule a UPS package pickup at your address. This is a real, billable commitment. Returns a preview unless confirm=true; with confirm=true it submits the pickup and reports the real confirmation number, or fails loudly if none is found.',
     inputSchema: {
       type: 'object',
       properties: {
+        confirm: {
+          type: 'boolean',
+          description: 'Must be true to actually schedule the pickup. When false/omitted, returns a preview and schedules nothing.',
+        },
         address: {
           type: 'string',
           description: 'Pickup address',
@@ -169,6 +173,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
       case 'schedule_pickup': {
         const result = await schedulePickup(args as {
+          confirm?: boolean;
           address: string;
           city: string;
           state: string;
